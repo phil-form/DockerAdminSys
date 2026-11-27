@@ -612,6 +612,8 @@ La liste complète des options est dans la documentation de référence de `dock
 ```bash
 # 1. Éditer le fichier
 sudo nano /etc/docker/daemon.json
+sudo vim /etc/docker/daemon.json
+sudoedit /etc/docker/daemon.json
 
 # 2. Valider la syntaxe et les options AVANT de redémarrer
 sudo dockerd --validate --config-file /etc/docker/daemon.json
