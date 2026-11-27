@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main>
+    <h1>{{ title }}</h1>
+
+    <form method="post" action="{{ url_for('add_message') }}">
+      <input name="name" placeholder="Votre nom">
+      <textarea name="text" placeholder="Votre message" required></textarea>
+      <button type="submit">Signer</button>
+    </form>
+
+    <ul>
+      {% for m in messages %}
+      <li><strong>{{ m.name }}</strong> <small>{{ m.date }}</small><p>{{ m.text }}</p></li>
+      {% else %}
+      <li class="empty">Aucun message pour l'instant.</li>
+      {% endfor %}
+    </ul>
+
+    <footer>Servi par le conteneur <code>{{ hostname }}</code></footer>
+  </main>
+</body>
+</html>
