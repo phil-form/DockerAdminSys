@@ -149,7 +149,7 @@ docker volume create portainer_data
 docker run -d \
   --name portainer \
   --restart always \
-  -p 9443:9443 \
+  -p 127.0.0.1:9443:9443 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v portainer_data:/data \
   portainer/portainer-ce:lts
@@ -158,7 +158,7 @@ docker run -d \
 | Option | Rôle |
 |---|---|
 | `--restart always` | Portainer redémarre avec le système |
-| `-p 9443:9443` | Interface web en **HTTPS** |
+| `-p 127.0.0.1:9443:9443` | Interface web en **HTTPS** |
 | `-v /var/run/docker.sock:/var/run/docker.sock` | Donne à Portainer l'accès à l'**API Docker** de l'hôte : c'est ce qui lui permet de tout gérer |
 | `-v portainer_data:/data` | Données persistantes de Portainer |
 | `portainer/portainer-ce:lts` | Version **LTS** (*Long Term Support*) de Portainer CE. Il existe aussi `:sts` (*Short Term Support*), plus récente mais supportée moins longtemps |
