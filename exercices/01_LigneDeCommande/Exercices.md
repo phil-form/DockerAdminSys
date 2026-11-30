@@ -23,7 +23,7 @@
 # Exercice 4 — Entrer dans un container
 1.  Lancez web publié sur 8080. Ouvrez un shell interactif dedans (attention : l'image alpine n'a pas bash).
 2.  Trouvez où nginx sert ses fichiers et où se trouve sa configuration.
-3.  Sans entrer dans le container, exécutez une commande qui remplace le contenu de index.html par <h1>Modifie a chaud</h1>. Vérifiez avec curl. (echo "<h1>Hello</h1>" > fichier.html)
+3.  Sans entrer dans le container, exécutez une commande qui remplace le contenu de index.html par `<h1>Modifie a chaud</h1>`. Vérifiez avec curl. (echo "`<h1>Hello</h1>`" > fichier.html)
 4.  Supprimez le container puis recréez-le avec la même commande. (Q) Qu'est devenue votre modification ? Pourquoi ?
 5.  Copiez le fichier /etc/nginx/conf.d/default.conf du container vers ~/tp-docker/conf/ sur l'hôte (il servira à l'exercice 7).
 
