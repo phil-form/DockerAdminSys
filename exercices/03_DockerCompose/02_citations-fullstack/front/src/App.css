@@ -1,0 +1,22 @@
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: #1e1e2e;
+  color: #eee;
+  font-family: system-ui, sans-serif;
+}
+main { max-width: 680px; width: 100%; padding: 1rem; text-align: center; }
+h1 { color: #61dafb; }
+figure { margin: 2rem 0 1rem; }
+blockquote { font: 1.6rem Georgia, serif; margin: 0 0 1rem; }
+figcaption { color: #61dafb; font-style: italic; }
+.id { color: #888; font-size: .8rem; font-style: normal; }
+button { padding: .6rem 1.2rem; border: 0; border-radius: 6px; background: #61dafb; color: #1e1e2e; font: bold 1rem system-ui; cursor: pointer; }
+form { display: grid; gap: .6rem; margin-top: 3rem; text-align: left; }
+form h2 { font-size: 1.1rem; margin: 0; }
+textarea, input { padding: .5rem; border-radius: 6px; border: 1px solid #444; background: #2a2a3c; color: #eee; font: 1rem system-ui; }
+textarea { min-height: 4rem; }
+.error { color: #ff6b6b; }
+footer { margin-top: 2.5rem; color: #888; font-size: .85rem; }
