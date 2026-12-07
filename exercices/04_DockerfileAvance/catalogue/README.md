@@ -69,14 +69,14 @@ Fichiers particuliers :
 
 ## Partie 2 — Réordonner les instructions (cache de couches)
 
-Écrivez un nouveau Dockerfile (`Dockerfile.v2`) :
+Écrivez un nouveau Dockerfile (`v2.Dockerfile`) :
 
 1. **`.dockerignore`** : excluez tout ce qui n'est pas nécessaire au build (`target/`, fichiers d'IDE, `.git`, les Dockerfile, `README.md`… et **`settings.xml`**).
 2. **Étape `build`** (`maven:3.9-eclipse-temurin-21`) :
    - copiez **d'abord `pom.xml` seul**, puis téléchargez les dépendances (`mvn -B dependency:go-offline`) ;
    - copiez **ensuite** `src/`, puis `mvn -B package`.
 3. **Étape finale** (`eclipse-temurin:21-jre-alpine`) : uniquement le JAR (`COPY --from=build`), un **utilisateur non privilégié**, `EXPOSE 8080`, et un `ENTRYPOINT` qui lance le JAR.
-4. Construisez (`docker build -f Dockerfile.v2 -t catalogue:v2 .`) et refaites les mesures : **README modifié**, **source modifiée**, puis **`pom.xml` modifié** — pour ce dernier cas, ajoutez cette dépendance dans `<dependencies>` :
+4. Construisez (`docker build -f v2.Dockerfile -t catalogue:v2 .`) et refaites les mesures : **README modifié**, **source modifiée**, puis **`pom.xml` modifié** — pour ce dernier cas, ajoutez cette dépendance dans `<dependencies>` :
 
    ```xml
    <dependency>
