@@ -1,0 +1,19 @@
+<!-- Configuration Maven « d'entreprise » : miroir du dépôt central et identifiants.
+     Le mot de passe est fictif ; le miroir pointe vers Maven Central, le build fonctionne. -->
+<settings>
+  <mirrors>
+    <mirror>
+      <id>depot-entreprise</id>
+      <name>Miroir Maven de l'entreprise</name>
+      <url>https://repo.maven.apache.org/maven2</url>
+      <mirrorOf>central</mirrorOf>
+    </mirror>
+  </mirrors>
+  <servers>
+    <server>
+      <id>depot-entreprise</id>
+      <username>ci-catalogue</username>
+      <password>S3cret-Ne-Pas-Publier</password>
+    </server>
+  </servers>
+</settings>
