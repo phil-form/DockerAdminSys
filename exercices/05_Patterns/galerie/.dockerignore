@@ -1,0 +1,7 @@
+**/__pycache__
+*.pyc
+.venv/
+compose*.yaml
+nginx/
+images-test/
+README.md

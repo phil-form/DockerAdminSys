@@ -455,7 +455,7 @@ Sans *pod*, les cycles de vie ne sont pas liés : Docker ne sait pas que le side
 | Partager le réseau | `network_mode: service:` | Non (ignoré) | Natif (pod) |
 | Cycle de vie commun | Partiel (`depends_on.restart`) | Non | Natif ; sidecars « natifs » depuis la 1.29 (GA en 1.33) |
 
-> 💡 Dans Swarm, on remplace le sidecar par un **agent global** (un conteneur par nœud : collecteur de journaux, agent de Portainer du chapitre 1, exportateur de métriques), par un **proxy sur le réseau overlay** devant le service, ou en intégrant la fonction à l'image. Le chapitre 15 montre les pods de Kubernetes.
+> 💡 Dans Swarm, on remplace le sidecar par un **agent global** (un conteneur par nœud : collecteur de journaux, agent de Portainer du chapitre 1, exportateur de métriques), par un **proxy sur le réseau overlay** devant le service, par un **service apparié par numéro de tâche** (`{{.Task.Slot}}`, exemple de l'exportateur de métriques en [4.2.2](#422-exemples--collecte-de-logs-proxy)), ou en intégrant la fonction à l'image. Le chapitre 15 montre les pods de Kubernetes.
 
 ---
 
@@ -644,6 +644,399 @@ curl -s -m 3 localhost:8080/ || echo "échec après docker restart"
 ```
 
 Le conteneur `app` a un nouvel espace réseau ; `proxy` est resté dans l'ancien. Seul un redémarrage du sidecar le répare (`docker compose restart proxy`). C'est la principale fragilité des sidecars réseau sans *pod*.
+
+#### Sidecar exportateur de métriques : une application répliquée
+
+Prometheus (chapitre 9) **interroge** des cibles qui exposent leurs métriques au format texte sur `/metrics`. nginx ne parle pas ce format : il fournit seulement une page d'état (`stub_status`, compteurs de connexions et de requêtes). Un **exportateur** (*exporter*), ici `nginx/nginx-prometheus-exporter`, lit cette page et la traduit. Placé dans l'espace réseau de nginx, c'est un sidecar (plus précisément un **adaptateur**, voir [plus bas](#sidecar-ambassadeur-adaptateur)) : la page d'état reste réservée à `127.0.0.1`, et seul le port de l'exportateur (`9113`) est joignable.
+
+```
+  ┌────────── réplique web-1 (un espace réseau) ──────────┐
+  │  nginx :80  ──  stub_status 127.0.0.1:8080            │
+  │                      ▲                                │
+  │  exportateur :9113 ──┘  (sidecar)                     │◄──┐
+  └───────────────────────────────────────────────────────┘   │
+  ┌────────── réplique web-2 ─────────────────────────────┐   │  scrape :9113
+  │  nginx :80  +  exportateur :9113                      │◄──┤  de chaque adresse
+  └───────────────────────────────────────────────────────┘   │  de « web »
+  ┌────────── réplique web-3 ─────────────────────────────┐   │
+  │  nginx :80  +  exportateur :9113                      │◄──┤
+  └───────────────────────────────────────────────────────┘   │
+         ▲  alias DNS commun « web »                     ┌────┴───────┐
+  lb :8080 (répartiteur)                                 │ Prometheus │
+                                                         └────────────┘
+```
+
+Les métriques utiles sont celles **de chaque réplique** : une instance saturée ou en panne doit se voir. Un exportateur unique, placé derrière le répartiteur, interrogerait une réplique au hasard à chaque passage et mélangerait leurs compteurs.
+
+##### Le piège : `deploy.replicas` sur l'application et sur le sidecar
+
+L'idée naturelle est de répliquer les deux services (`~/demos/avance/04/metriques/piege/compose.yaml`) :
+
+```yaml
+services:
+  web:
+    image: nginx:1.28-alpine
+    deploy:
+      replicas: 3
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
+  exporter:
+    image: nginx/nginx-prometheus-exporter:1.5.4
+    network_mode: "service:web"      # Quel conteneur « web », parmi les trois ?
+    command: ["--nginx.scrape-uri=http://127.0.0.1:8080/stub_status"]
+    deploy:
+      replicas: 3
+```
+
+```bash
+docker compose up -d; sleep 3
+docker compose ps -a --format "{{.Name}}\t{{.Status}}"
+for n in 1 2 3; do printf "web-%s %s\n" $n $(docker inspect -f "{{.Id}}" piege-web-$n | cut -c1-12); done
+for n in 1 2 3; do printf "exporter-%s -> %s\n" $n $(docker inspect -f "{{.HostConfig.NetworkMode}}" piege-exporter-$n | cut -c1-22); done
+docker compose logs exporter | grep ERROR
+```
+
+```
+piege-exporter-1	Up 3 seconds
+piege-exporter-2	Exited (1) 3 seconds ago
+piege-exporter-3	Exited (1) 3 seconds ago
+piege-web-1	Up 3 seconds
+piege-web-2	Up 3 seconds
+piege-web-3	Up 3 seconds
+web-1 b2982f40f43d
+web-2 b031ef496277
+web-3 109f78d1364e
+exporter-1 -> container:b2982f40f43d
+exporter-2 -> container:b2982f40f43d
+exporter-3 -> container:b2982f40f43d
+exporter-2  | time=2026-12-07T14:20:36.950Z level=ERROR source=exporter.go:214 msg="HTTP server failed" error="listen tcp :9113: bind: address already in use"
+exporter-3  | time=2026-12-07T14:20:37.016Z level=ERROR source=exporter.go:214 msg="HTTP server failed" error="listen tcp :9113: bind: address already in use"
+```
+
+`network_mode: "service:web"` désigne **un** conteneur du service, choisi par Compose, et non « le conteneur de même numéro ». Ici, les trois exportateurs ont rejoint `web-1` : le premier écoute sur 9113, les deux autres s'arrêtent (port déjà pris dans cet espace réseau), et `web-2`, `web-3` ne sont pas surveillés. Le choix n'est **pas déterministe** : lors d'un autre essai, deux exportateurs ont rejoint `web-3`, et c'est `web-2` qui est resté sans sidecar.
+
+> ⚠️ Docker n'a pas de *pod* : il n'existe aucun moyen de répliquer **ensemble** une application et son sidecar. Kubernetes réplique le *pod* entier (nginx + exportateur), et le problème disparaît (chapitre 15).
+
+##### La solution : un couple par réplique
+
+On déclare les répliques **une par une**, chacune avec son sidecar. Les **ancres YAML** évitent de répéter la configuration (`&web` nomme un bloc, `<<: *web` le recopie et permet d'y ajouter des clés ; Compose ignore les clés de premier niveau qui commencent par `x-`, ce qui en fait des modèles), et un **alias réseau** commun (`web`) permet au répartiteur comme à Prometheus de les trouver toutes (`~/demos/avance/04/metriques/compose.yaml`) :
+
+```yaml
+name: metriques
+
+# Modèles réutilisés (ancres YAML) : une réplique = un couple nginx + exportateur
+x-web: &web
+  image: nginx:1.28-alpine
+  volumes:
+    - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+  networks:
+    default:
+      aliases: [web]                 # Même nom DNS pour les trois répliques
+
+x-exporter: &exporter
+  image: nginx/nginx-prometheus-exporter:1.5.4
+  command: ["--nginx.scrape-uri=http://127.0.0.1:8080/stub_status"]
+
+services:
+  web-1:
+    <<: *web
+    hostname: web-1
+  exporter-1:
+    <<: *exporter
+    network_mode: "service:web-1"    # Sidecar : espace réseau de SA réplique
+    depends_on:
+      web-1: { condition: service_started, restart: true }
+
+  web-2:
+    <<: *web
+    hostname: web-2
+  exporter-2:
+    <<: *exporter
+    network_mode: "service:web-2"
+    depends_on:
+      web-2: { condition: service_started, restart: true }
+
+  web-3:
+    <<: *web
+    hostname: web-3
+  exporter-3:
+    <<: *exporter
+    network_mode: "service:web-3"
+    depends_on:
+      web-3: { condition: service_started, restart: true }
+
+  lb:                                # Répartiteur : upstream « web:80 resolve » (voir 4.1)
+    image: nginx:1.28-alpine
+    volumes:
+      - ./lb.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "8080:80"
+    depends_on: [web-1, web-2, web-3]
+
+  prometheus:
+    image: prom/prometheus:v3.6.0
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+```
+
+La configuration de nginx sépare le site public de la page d'état :
+
+```nginx
+# nginx.conf : site public (port 80) + page d'état réservée au sidecar (port 8080)
+server {
+    listen 80;
+    default_type text/plain;
+    location / {
+        return 200 "réponse de $hostname\n";
+    }
+}
+server {
+    listen 8080;
+    location = /stub_status {
+        stub_status;
+        allow 127.0.0.1;             # Seul un conteneur du même espace réseau (le sidecar) y accède
+        deny all;
+    }
+}
+```
+
+Prometheus découvre les cibles par le **DNS** : chaque adresse de l'alias `web` devient une cible, sur le port de l'exportateur.
+
+```yaml
+# prometheus.yml
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: nginx
+    dns_sd_configs:                  # Découverte par DNS : une cible par adresse de l'alias « web »
+      - names: ["web"]
+        type: A
+        port: 9113                   # Port de l'exportateur, dans l'espace réseau de chaque réplique
+        refresh_interval: 10s
+```
+
+```bash
+cd ~/demos/avance/04/metriques
+docker compose up -d --wait
+for i in $(seq 1 30); do curl -s localhost:8080; done | sort | uniq -c
+docker compose exec lb wget -qO- -T2 http://web-1:8080/stub_status          # Depuis un autre conteneur
+```
+
+```
+     10 réponse de web-1
+     10 réponse de web-2
+     10 réponse de web-3
+wget: server returned error: HTTP/1.1 403 Forbidden
+```
+
+```bash
+for i in $(seq 1 300); do curl -s -o /dev/null localhost:8080; done; sleep 6
+curl -s localhost:9090/api/v1/targets | jq -r '.data.activeTargets[] | [.labels.instance, .health] | @tsv'
+curl -s localhost:9090/api/v1/query \
+  --data-urlencode 'query=sum by (instance) (increase(nginx_http_requests_total[1m]))' \
+  | jq -r '.data.result[] | [.metric.instance, (.value[1]|tonumber|floor)] | @tsv'
+docker run --rm --network container:metriques-web-3-1 nicolaka/netshoot \
+  curl -s localhost:9113/metrics | grep -E "^nginx_(up|http_requests_total|connections_active)"
+```
+
+```
+172.18.0.4:9113	up
+172.18.0.5:9113	up
+172.18.0.3:9113	up
+172.18.0.3:9113	129
+172.18.0.5:9113	130
+172.18.0.4:9113	123
+nginx_connections_active 1
+nginx_http_requests_total 130
+nginx_up 1
+```
+
+Trois cibles, une par réplique, et la charge répartie se lit **réplique par réplique** (les compteurs incluent aussi les lectures de `stub_status` par l'exportateur).
+
+> 💡 Les cibles sont désignées par leur adresse IP. Pour des noms lisibles, on peut lister les cibles à la main (`static_configs` avec `web-1:9113`, `web-2:9113`…) : chaque exportateur répond sous le nom de **sa** réplique, puisqu'il partage son espace réseau. On perd alors la découverte automatique.
+
+##### Le même piège de redémarrage
+
+```bash
+docker stop metriques-web-2-1; sleep 16       # La réplique disparaît du DNS : sa cible aussi
+docker compose up -d; sleep 16                 # web-2 revient… pas son sidecar
+curl -s localhost:9090/api/v1/targets | jq -r '.data.activeTargets[] | [.labels.instance, .health] | @tsv'
+docker compose restart exporter-2              # Le sidecar rejoint le nouvel espace réseau
+```
+
+```
+ Container metriques-exporter-2-1 Running
+ Container metriques-web-2-1 Starting
+ Container metriques-web-2-1 Started
+172.18.0.5:9113	up
+172.18.0.3:9113	down
+172.18.0.4:9113	up
+```
+
+`web-2` a un **nouvel** espace réseau ; `exporter-2` tourne toujours (`Running`) dans l'ancien, et Prometheus marque la cible `down`. `depends_on … restart: true` ne s'applique qu'à `docker compose restart` ; après `docker compose restart exporter-2`, les trois cibles sont de nouveau `up`.
+
+##### Dans Swarm : apparier par le numéro de tâche
+
+Swarm ignore `network_mode` ([4.2.1](#421-principe)) : le sidecar réseau est impossible. Le pattern courant en production consiste à **remplacer le partage d'espace réseau par une convention de nommage**. Chaque tâche d'un service a un **numéro** (*slot*) : `1`, `2`, `3`… Swarm le **conserve** quand il remplace une tâche (panne, mise à jour). Les modèles (*templates*) de Swarm permettent de l'utiliser dans `hostname` et dans les variables d'environnement :
+
+- la réplique N de nginx s'appelle `web-N` (`hostname: "web-{{.Task.Slot}}"`), nom que le DNS de Swarm résout sur les réseaux de la stack (relevé sur Docker 29) ;
+- la tâche N de l'exportateur lit `http://web-N:8080/stub_status`.
+
+```
+  réseau « public »                 réseau « supervision » (10.20.0.0/24)
+  ─────────────────                 ───────────────────────────────────────────────
+  :8080 (ingress) ──► web-1 ──────── :8080 stub_status ◄── exporter.1 (slot 1) ◄──┐
+                  ──► web-2 ──────── :8080 stub_status ◄── exporter.2 (slot 2) ◄──┤ Prometheus
+                  ──► web-3 ──────── :8080 stub_status ◄── exporter.3 (slot 3) ◄──┘ tasks.exporter
+```
+
+Version simplifiée (`~/demos/avance/04/metriques/swarm/stack.yaml`) :
+
+```yaml
+# docker stack deploy -c stack.yaml metriques
+configs:
+  nginx_conf:
+    file: ./nginx.conf
+  prometheus_conf:
+    file: ./prometheus.yml
+
+services:
+  web:
+    image: nginx:1.28-alpine
+    hostname: "web-{{.Task.Slot}}"   # Nom stable par réplique : web-1, web-2, web-3 (résolu par le DNS)
+    configs:
+      - source: nginx_conf
+        target: /etc/nginx/conf.d/default.conf
+    networks: [public, supervision]
+    ports:
+      - "8080:80"
+    deploy:
+      replicas: &replicas 3
+
+  exporter:
+    image: nginx/nginx-prometheus-exporter:1.5.4
+    environment:                     # Modèles Swarm : la tâche N lit la réplique web-N
+      SCRAPE_URI: "http://web-{{.Task.Slot}}:8080/stub_status"
+      CONST_LABELS: "replique=web-{{.Task.Slot}}"   # Étiquette ajoutée à chaque métrique
+    networks: [supervision]
+    deploy:
+      replicas: *replicas            # Même nombre de répliques que web (ancre YAML)
+      resources:
+        limits: { cpus: "0.1", memory: 32M }
+
+  prometheus:
+    image: prom/prometheus:v3.6.0
+    configs:
+      - source: prometheus_conf
+        target: /etc/prometheus/prometheus.yml
+    networks: [supervision]
+    ports:
+      - "9090:9090"
+
+networks:
+  public:
+    driver: overlay
+    attachable: true                 # Pour les tests avec netshoot
+  supervision:
+    driver: overlay
+    attachable: true
+    ipam:
+      config:
+        - subnet: 10.20.0.0/24       # Sous-réseau fixe : autorisé par nginx.conf
+```
+
+La page d'état n'est plus sur `127.0.0.1` : elle est lue **par le réseau**. On la réserve au réseau de supervision, dont on fixe le sous-réseau :
+
+```nginx
+server {
+    listen 8080;
+    location = /stub_status {
+        stub_status;
+        allow 10.20.0.0/24;          # Réseau « supervision » seulement
+        deny all;
+    }
+}
+```
+
+Prometheus interroge `tasks.exporter` (une adresse par tâche, voir chapitre 7) ; l'étiquette `replique` vient de l'exportateur lui-même.
+
+```bash
+docker run --rm --network metriques_public nicolaka/netshoot \
+  curl -s -o /dev/null -w "depuis public : %{http_code}\n" web-1:8080/stub_status
+docker run --rm --network metriques_supervision nicolaka/netshoot \
+  curl -s -o /dev/null -w "depuis supervision : %{http_code}\n" web-1:8080/stub_status
+for i in $(seq 1 300); do curl -s -o /dev/null localhost:8080; done; sleep 8
+curl -s localhost:9090/api/v1/query \
+  --data-urlencode 'query=sum by (replique) (increase(nginx_http_requests_total[1m]))' \
+  | jq -r '.data.result[] | [.metric.replique, (.value[1]|tonumber|floor)] | @tsv' | sort
+```
+
+```
+depuis public : 403
+depuis supervision : 200
+web-1	124
+web-2	120
+web-3	133
+```
+
+Robustesse : une tâche tuée est remplacée **avec le même numéro**, donc le même nom ; l'exportateur la retrouve sans intervention. En revanche, changer le nombre de répliques d'**un seul** des deux services casse l'appariement :
+
+```bash
+docker rm -f $(docker ps -q --filter name=metriques_web.2); sleep 15
+curl -s localhost:9090/api/v1/query --data-urlencode 'query=nginx_up' \
+  | jq -r '.data.result[] | [.metric.replique, .value[1]] | @tsv' | sort
+docker service scale -d metriques_web=2; sleep 15
+curl -s localhost:9090/api/v1/query --data-urlencode 'query=nginx_up' \
+  | jq -r '.data.result[] | [.metric.replique, .value[1]] | @tsv' | sort
+```
+
+```
+web-1	1
+web-2	1
+web-3	1
+web-1	1
+web-2	1
+web-3	0
+```
+
+L'exportateur 3 interroge une réplique qui n'existe plus (`nginx_up 0`, erreurs `error getting stats` dans ses journaux). Un `docker stack deploy` rétablit les deux services à 3.
+
+##### Ce pattern est-il propre ?
+
+Oui, **à condition** de respecter quelques règles ; il est alors robuste et répandu. Mais l'appariement repose sur une **convention**, que rien dans Swarm ne vérifie. Les erreurs ci-dessous ont été relevées dans des stacks réelles :
+
+| Règle | Pourquoi | Erreur fréquente |
+|---|---|---|
+| **Une seule source** pour le nombre de répliques des deux services | Slot N de l'exportateur ⇔ slot N de l'application | Deux variables différentes (`FRONTEND_REPLICAS` / `BACKEND_REPLICAS`) pour deux services appariés ; `docker service scale` sur un seul service |
+| L'exportateur mesure **directement** la réplique visée | Sinon, on retombe sur « un exportateur derrière un répartiteur » : métriques mélangées | Exportateur PHP-FPM qui lit `/status` **à travers** nginx (`frontend-N`), qui relaie vers `backend:9000`, c'est-à-dire l'IP virtuelle du service (VIP, chapitre 7) : chaque lecture tombe sur un PHP-FPM au hasard. Il faut donner aussi un `hostname` par slot au backend et le lire directement (FastCGI, même réseau) |
+| L'exportateur est sur le **même réseau** que la cible, et rien d'autre n'y voit la page d'état | `stub_status` (et `pm.status_path` de PHP-FPM) dévoilent l'activité | Page d'état ouverte sur le réseau partagé du proxy (Traefik), où sont branchées d'autres stacks |
+| Noms **uniques** sur les réseaux partagés | Le DNS résout `hostname` sur tous les réseaux de la tâche | Deux environnements (`test`, `prod`) sur le même réseau externe avec `web-1` : préfixer (`web-${ENV}-{{.Task.Slot}}`) |
+| **Identifier** la réplique dans les métriques | L'IP de l'exportateur ne dit pas quelle réplique il mesure | Pas d'étiquette : utiliser `CONST_LABELS` (si l'exportateur le permet) ou `dockerswarm_sd_configs` de Prometheus (`__meta_dockerswarm_task_slot`) |
+| Images **épinglées**, ressources **limitées** | Reproductibilité (chapitre 2), un exportateur ne doit pas affamer l'application | `nginx-prometheus-exporter:latest` dans une stack qui, par ailleurs, trace soigneusement ses versions |
+| Pas d'options sans effet | Un fichier qui ment induit en erreur | `depends_on` (ignoré par Swarm), `extra_hosts: host-gateway` sur un exportateur qui ne joint jamais l'hôte |
+
+Limites qui restent, même bien fait :
+
+- **Pas de co-localisation** : l'exportateur N peut tourner sur un autre nœud que `web-N` (le trafic passe par l'overlay). Si le nœud de l'exportateur tombe, la réplique n'est plus mesurée le temps que Swarm replanifie la tâche.
+- **Pendant un remplacement**, l'exportateur signale brièvement une erreur (`nginx_up 0`) : c'est fidèle à la réalité.
+- La convention ne supporte que des services de **même taille**. Pour mesurer `N` répliques d'un côté et `M` de l'autre, il faut deux paires distinctes.
+
+> 📌 **À retenir** — Sans *pod*, on choisit entre deux appariements : par l'**espace réseau** (Compose, `network_mode`, fragile au redémarrage) ou par le **numéro de tâche** (Swarm, `{{.Task.Slot}}`, robuste au remplacement mais fondé sur une convention). Dans les deux cas, la règle d'or est la même : **un exportateur mesure une réplique, directement, et rien d'autre**.
+
+Récapitulatif :
+
+| Approche | Une métrique par réplique | Ajout d'une réplique | Limites |
+|---|---|---|---|
+| `deploy.replicas` sur l'application **et** le sidecar | Non (appariement au hasard) | `--scale` | À proscrire |
+| Un exportateur unique derrière le répartiteur | Non (réplique au hasard) | Automatique | Métriques fausses |
+| **Un couple par réplique** (ancres + alias + `dns_sd_configs`) | Oui | Déclarer un couple de plus | Cycle de vie non lié (redémarrage) |
+| **Swarm : appariement par numéro de tâche** (`{{.Task.Slot}}`) | Oui | Changer les deux nombres de répliques ensemble | Convention non vérifiée ; pas de co-localisation |
+| Métriques exposées par l'application elle-même, ou image nginx + exportateur | Oui | `--scale` | Image modifiée |
+| *Pod* Kubernetes (chapitre 15) | Oui | `replicas:` | — |
 
 #### Sidecar de débogage
 
@@ -1678,7 +2071,7 @@ Le même découpage se déploie à plus grande échelle :
 
 - **Stateless** : l'état (données, sessions, compteurs, fichiers, cache) ne vit pas dans le conteneur. Une réplique de plus, un conteneur tué ou recréé ne perd rien. Les **services d'état** (base, Redis, stockage objet) sont peu nombreux, avec volumes, sauvegardes et placement fixe. `read_only: true` + `tmpfs` révèle l'état caché ; les sessions collantes ne sont qu'une béquille.
 - Un répartiteur devant les répliques doit **relire le DNS** de Docker (`resolve` de nginx 1.28) ; on ne publie pas de port fixe sur un service répliqué.
-- **Sidecar** : conteneur auxiliaire qui partage un **volume** (journaux) ou l'**espace réseau** (`network_mode: "service:app"`, `--network container:`) de l'application. Sans *pod*, les cycles de vie ne sont pas liés : un redémarrage de l'application hors de Compose casse le sidecar réseau ; Swarm ignore `network_mode`.
+- **Sidecar** : conteneur auxiliaire qui partage un **volume** (journaux) ou l'**espace réseau** (`network_mode: "service:app"`, `--network container:`) de l'application. Sans *pod*, les cycles de vie ne sont pas liés : un redémarrage de l'application hors de Compose casse le sidecar réseau ; Swarm ignore `network_mode`. `deploy.replicas` n'apparie pas une application et son sidecar : avec plusieurs répliques, on déclare **un couple par réplique** (ancres YAML, alias réseau commun ; Prometheus les découvre avec `dns_sd_configs`). Dans Swarm, on apparie par le **numéro de tâche** (`hostname: "web-{{.Task.Slot}}"` et `SCRAPE_URI` templaté) : même nombre de répliques, mesure directe, page d'état réservée à un réseau de supervision.
 - **Ambassadeur** : proxy local qui représente un service externe : adresse, bascule, TLS, secrets, délais, nouvelles tentatives. Il bascule les connexions, pas les données. Un *bind mount* de fichier suit l'inode : redémarrez après modification.
 - **Init container** : s'exécute jusqu'au bout avant l'application (permissions, migrations, attente). Compose : `depends_on` avec `service_completed_successfully` et `service_healthy`, `up --wait`. Migrations idempotentes, arrêtées à la première erreur, exécutées une seule fois. `pg_isready` en TCP (`-h`).
 - **Microservices** : découper l'application en services autonomes (un par domaine métier), **une base par service**, communication **par le réseau** (REST, gRPC, messages), déploiement indépendant, pile **polyglotte**. Une **passerelle d'API** donne un point d'entrée unique ; le DNS de Docker assure la découverte par le nom du service. Les patterns du chapitre en sont les briques (stateless, sidecar, ambassadeur, init). Le coût est l'**exploitation** (réseau, cohérence des données, observabilité) : « monolithe d'abord ».

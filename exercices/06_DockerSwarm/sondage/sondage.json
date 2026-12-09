@@ -1,0 +1,4 @@
+{
+  "question": "Quel orchestrateur utilisez-vous ?",
+  "choix": ["Docker Swarm", "Kubernetes", "Nomad", "Aucun"]
+}

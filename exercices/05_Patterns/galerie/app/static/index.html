@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Galerie</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 48rem; margin: 2rem auto; padding: 0 1rem; color: #1d2b36; }
+    section { margin-bottom: 1.5rem; }
+    .vignettes { display: flex; flex-wrap: wrap; gap: .8rem; }
+    figure { margin: 0; width: 9rem; font-size: .8rem; }
+    figure img { width: 9rem; height: 9rem; object-fit: cover; background: #e5ecf6; border-radius: .3rem; }
+    footer { margin-top: 2rem; font-size: .8rem; color: #6b7a86; }
+  </style>
+</head>
+<body>
+  <h1>Galerie</h1>
+  <section id="compte">
+    <input id="nom" placeholder="Votre nom"> <button onclick="connexion()">Se connecter</button>
+    <span id="moi"></span>
+  </section>
+  <section>
+    <input type="file" id="fichier" accept="image/*"> <button onclick="deposer()">Déposer</button>
+    <span id="message"></span>
+  </section>
+  <div class="vignettes" id="images"></div>
+  <footer id="pied"></footer>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const pied = (r) => { $("pied").textContent = `dernière réponse servie par ${r.headers.get("X-Servi-Par")}`; return r; };
+
+    async function moi() {
+      const r = pied(await fetch("/api/moi"));
+      const c = await r.json();
+      $("moi").textContent = r.ok ? `connecté : ${c.nom}` : `non connecté (selon ${c.par})`;
+    }
+    async function connexion() {
+      pied(await fetch("/api/connexion", {method: "POST", headers: {"Content-Type": "application/json"},
+                                          body: JSON.stringify({nom: $("nom").value})}));
+      moi();
+    }
+    async function deposer() {
+      const f = $("fichier").files[0];
+      if (!f) return;
+      const r = pied(await fetch(`/api/images/${encodeURIComponent(f.name)}`, {method: "PUT", body: f}));
+      const c = await r.json();
+      $("message").textContent = r.ok ? `déposée sur ${c.par}` : c.erreur;
+      lister();
+    }
+    async function lister() {
+      const r = pied(await fetch("/api/images"));
+      const c = await r.json();
+      $("images").innerHTML = c.images.map((i) =>
+        `<figure><img src="/images/${encodeURIComponent(i.nom)}" alt="${i.nom}"><figcaption>${i.nom} — ${i.auteur} (déposée sur ${i.par})</figcaption></figure>`
+      ).join("") || `<p>Aucune image (selon ${c.par}).</p>`;
+    }
+    moi(); lister();
+  </script>
+</body>
+</html>

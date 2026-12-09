@@ -2,3 +2,9 @@
 
 # Corrigés des exercices (non publiés)
 solutions/
+
+# Fichiers d'environnement locaux (secrets) : jamais dans Git
+.env
+.env.*
+!.env.example
+*.local

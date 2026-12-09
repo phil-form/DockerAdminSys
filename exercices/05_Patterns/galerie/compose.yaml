@@ -1,0 +1,10 @@
+# Tel que livré par l'équipe de développement : un seul conteneur, sur un seul serveur
+services:
+  app:
+    build:
+      context: .
+      args:
+        APP_VERSION: "1.0.0"
+    image: galerie:1.0.0
+    ports:
+      - "8080:8000"

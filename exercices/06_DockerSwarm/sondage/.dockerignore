@@ -1,0 +1,6 @@
+**/__pycache__
+*.pyc
+.venv/
+compose.yaml
+outils/
+README.md

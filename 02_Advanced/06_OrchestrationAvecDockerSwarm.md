@@ -457,7 +457,7 @@ Une **mise à jour progressive** (*rolling update*) remplace les tâches **par l
    │ démarrer t1 (v2)│         │ démarrer t2 (v2)│         │ démarrer t3 (v2)│
    │ attendre « sain »│        │ …               │         │ …               │
    │ surveiller      │         │                 │         │                 │
-   │ (monitor)       │         │                 │         │                 │
+   │ (en parallèle)  │         │                 │         │                 │
    └─────────────────┘         └─────────────────┘         └─────────────────┘
 ```
 
@@ -470,7 +470,9 @@ Une **mise à jour progressive** (*rolling update*) remplace les tâches **par l
 | `failure_action` | `--update-failure-action` | `pause` | `pause`, `continue` ou `rollback` |
 | `max_failure_ratio` | `--update-max-failure-ratio` | 0 | Part des tâches mises à jour autorisées à échouer |
 
-Durée approximative d'une mise à jour : `(nombre de tâches / parallelism) × (démarrage + passage à « sain » + monitor + delay)`. Avec 4 tâches, une à la fois, un démarrage de 5 secondes, `monitor: 10s` et `delay: 5s`, la stack de démonstration met environ une minute.
+Swarm passe au lot suivant dès que le précédent est **sain** et que le `delay` est écoulé : la surveillance (`monitor`) des tâches déjà remplacées se poursuit **en parallèle**, et seule celle du **dernier** lot s'ajoute à la durée (la commande l'attend avant d'afficher `converged`). Durée approximative d'une mise à jour : `lots × (démarrage + passage à « sain ») + (lots − 1) × delay + monitor`. Avec 4 tâches, une à la fois, un démarrage de 5 secondes, `monitor: 10s` et `delay: 5s` : 4 × 6 + 3 × 5 + 10 ≈ 50 secondes (la démonstration en mesure 57).
+
+> 💡 Vérification : 3 tâches `alpine` (arrêt en 10 s, car `sleep` ignore `SIGTERM`), `delay: 0s`, `monitor: 30s`. La mise à jour dure **64 s** : les tâches sont remplacées à 11 s d'intervalle, puis 30 s de surveillance après la dernière. Une surveillance par lot aurait donné au moins 3 × 30 = 90 s.
 
 #### `stop-first` ou `start-first` : la mesure
 

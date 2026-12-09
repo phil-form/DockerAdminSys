@@ -322,6 +322,7 @@
 - **8.6. Sécurité en exploitation : détection et pare-feu applicatif**
   - 8.6.1. Détection : envoyer les journaux Docker à Wazuh (SIEM/HIDS)
   - 8.6.2. Pare-feu applicatif (WAF) : ModSecurity + CRS
+  - 8.6.3. Détection à l'exécution : Falco
 
 ### 9. Monitoring / Observabilité
 - **9.1. Métriques**

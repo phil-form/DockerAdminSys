@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sondage</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; color: #1d2b36; }
+    h1 { font-size: 1.4rem; }
+    button { display: block; width: 100%; margin: .4rem 0; padding: .7rem; font-size: 1rem; border: 1px solid #1d63ed; background: #fff; color: #1d63ed; border-radius: .4rem; cursor: pointer; }
+    button:hover { background: #1d63ed; color: #fff; }
+    .barre { background: #e5ecf6; border-radius: .3rem; margin: .2rem 0 .6rem; }
+    .barre div { background: #1d63ed; color: #fff; padding: .2rem .5rem; border-radius: .3rem; white-space: nowrap; }
+    footer { margin-top: 2rem; font-size: .8rem; color: #6b7a86; }
+    .erreur { color: #b00020; }
+  </style>
+</head>
+<body>
+  <h1 id="question">Chargement…</h1>
+  <div id="choix"></div>
+  <h2>Résultats</h2>
+  <div id="resultats"></div>
+  <p id="message"></p>
+  <footer id="info"></footer>
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    async function json(url, options) {
+      const rep = await fetch(url, options);
+      const corps = await rep.json();
+      if (!rep.ok) throw new Error(corps.erreur || rep.statusText);
+      return corps;
+    }
+
+    async function afficherResultats() {
+      try {
+        const r = await json("/api/resultats");
+        $("resultats").innerHTML = Object.entries(r.resultats).map(([c, n]) => {
+          const pct = r.total ? Math.round(100 * n / r.total) : 0;
+          return `<div>${c} : ${n}</div><div class="barre"><div style="width:${Math.max(pct, 8)}%">${pct} %</div></div>`;
+        }).join("");
+      } catch (e) {
+        $("resultats").innerHTML = `<span class="erreur">${e.message}</span>`;
+      }
+    }
+
+    async function voter(choix) {
+      try {
+        const r = await json("/api/votes", {
+          method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({choix}),
+        });
+        $("message").textContent = `Vote « ${r.choix} » enregistré par ${r.par}.`;
+      } catch (e) {
+        $("message").innerHTML = `<span class="erreur">${e.message}</span>`;
+      }
+      afficherResultats();
+      afficherInfo();
+    }
+
+    async function afficherInfo() {
+      const i = await json("/api/info");
+      $("info").textContent = `sondage ${i.version} — servi par ${i.hostname} — Redis : ${i.redis}`;
+    }
+
+    (async () => {
+      try {
+        const s = await json("/api/sondage");
+        $("question").textContent = s.question;
+        s.choix.forEach((c) => {
+          const b = document.createElement("button");
+          b.textContent = c;
+          b.onclick = () => voter(c);
+          $("choix").appendChild(b);
+        });
+      } catch (e) {
+        $("question").innerHTML = `<span class="erreur">${e.message}</span>`;
+      }
+      afficherResultats();
+      afficherInfo();
+    })();
+  </script>
+</body>
+</html>
