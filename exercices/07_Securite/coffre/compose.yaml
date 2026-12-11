@@ -1,0 +1,16 @@
+# Version « qui marche » livrée par l'équipe de développement... à durcir.
+services:
+  coffre:
+    build: .
+    image: coffre:1.0
+    ports:
+      - "8000:8000"
+    privileged: true                # « sinon on avait des erreurs de permission »
+    environment:
+      API_TOKEN: "jeton-super-secret-123"
+    volumes:
+      - notes:/data
+      - /var/run/docker.sock:/var/run/docker.sock   # « pratique pour déboguer »
+
+volumes:
+  notes:
